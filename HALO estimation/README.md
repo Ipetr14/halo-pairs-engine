@@ -43,8 +43,8 @@ flowchart LR
 |------|---------|
 | `data preparation.ipynb` | Parse STOXX selection list, filter to top 600 by rank, map RIC → Yahoo ticker |
 | `datafetching.ipynb` | Pull balance sheet, income statement, cash flow, and headcount via `yfinance` |
-| `data quality.ipynb` | Missing-value analysis; manual ticker overrides for 68 well-known names that failed auto-mapping |
-| `currency conversion.ipynb` | Convert all monetary fields to EUR; sanity-check plots; export EUR dataset |
+| `data quality.ipynb` | Missing-value analysis; manual ticker overrides for 69 well-known names where auto-mapping failed or hit the wrong listing |
+| `currency conversion.ipynb` | Fetch each company's reporting currency; convert all monetary fields to EUR; sanity-check plots; export EUR dataset |
 | `halo ratios.ipynb` | Compute six ratios, percentile ranks, and composite `halo_score` |
 | `halo visualisation.ipynb` | Top/bottom HALO companies, score distribution, EBITDA vs HALO chart |
 
@@ -57,6 +57,8 @@ flowchart LR
 | `stoxx600_fundamentals.csv` | Raw fundamentals in each company's reporting currency |
 | `stoxx600_fundamentals_eur.csv` | Same fundamentals, monetary columns in EUR |
 | `stoxx600_halo_ratios.csv` | Final scored dataset (ratios + percentiles + `halo_score`) |
+
+> **Note on the committed CSVs:** the two GEL reporters (Lion Finance Group, TBC Bank) were converted by hand at GEL/EUR = 0.332 (spot, 2026-07-09), because the run predated the USD cross-rate fallback in `currency conversion.ipynb`. The next full run converts them automatically.
 
 ---
 
@@ -73,7 +75,7 @@ pip install pandas numpy yfinance matplotlib
 - `data preparation.ipynb` (Yahoo ticker resolution)
 - `datafetching.ipynb` (fundamentals pull)
 - `data quality.ipynb` (override re-pull)
-- `currency conversion.ipynb` (live FX rates)
+- `currency conversion.ipynb` (per-ticker reporting currencies + live FX rates)
 
 `halo ratios.ipynb` and `halo visualisation.ipynb` run offline once the CSVs exist.
 
@@ -110,19 +112,19 @@ Missing fields are left as `NaN`. The full pull takes ~10–15 minutes for 600 n
 
 ### 3. Data quality
 
-Inspects coverage (per-metric and per-country), then applies **68 manual RIC → Yahoo ticker overrides** for well-known names where the auto-mapper kept the RIC root (e.g. `LVMH.PA` → `MC.PA`, `HRMS.PA` → `RMS.PA`, Austrian ISINs → proper `.VI` tickers). Re-pulls fundamentals for those names only and patches `stoxx600_fundamentals.csv`.
+Inspects coverage (per-metric and per-country), then applies **69 manual RIC → Yahoo ticker overrides** for well-known names where the auto-mapper kept the RIC root (e.g. `LVMH.PA` → `MC.PA`, `HRMS.PA` → `RMS.PA`, Austrian ISINs → proper `.VI` tickers) or resolved to the wrong listing entirely (`SIEGn.DE` → `SIE.DE`; the auto-mapper had returned Siemens Healthineers' `SHL.DE` for Siemens AG, silently filling the row with another company's financials). Re-pulls fundamentals for those names only and patches `stoxx600_fundamentals.csv`.
 
 ### 4. Currency conversion
 
-Converts all monetary columns to **EUR** using live Yahoo FX rates (`{CCY}EUR=X`), with a static fallback dict if a rate cannot be fetched. The original reporting currency is preserved in the `currency` column; `fx_to_eur` records the rate applied.
+Yahoo statements are denominated in each company's **reporting currency** (`financialCurrency` in `Ticker.info`), which is not always the STOXX trading currency — e.g. AstraZeneca trades in GBP but reports in USD; TotalEnergies trades in EUR but reports in USD. The notebook first fetches the reporting currency per ticker (falling back to the trading currency if unavailable), then converts all monetary columns to **EUR** using live Yahoo FX rates (`{CCY}EUR=X`), with a static fallback dict if a rate cannot be fetched. The trading currency is kept in `currency`, the statement currency in `reporting_currency`; `fx_to_eur` records the rate applied.
 
-**Note:** Spot FX is applied to fundamentals from varying fiscal year-ends. This is directionally correct for cross-sectional ranking but not period-exact.
+**Note:** Spot FX is applied to fundamentals from varying fiscal year-ends. This is directionally correct for cross-sectional ranking but not period-exact. FX choice only affects the Capital–Labour Ratio and the EUR-level charts — the other five ratios divide same-currency quantities, so the rate cancels.
 
 Includes sanity-check plots (top 10 by EBITDA, revenue, assets, etc.) on EUR-normalised values.
 
 ### 5. HALO ratios
 
-Computes six ratios per company. Where an input is missing or the denominator is zero, the ratio is skipped (`NaN`).
+Computes six ratios per company. Where an input is missing or the denominator is zero, the ratio is skipped (`NaN`). Capex Load additionally requires **positive EBITDA**: capex is stored negative, so with EBITDA ≤ 0 the double negative turns positive and the `abs()` ranking would misread loss-makers as heavy capital spenders.
 
 | Ratio | Formula | Column |
 |-------|---------|--------|
@@ -148,7 +150,7 @@ Typical coverage after the ticker fixes (from a full run):
 | Fixed Asset Share | ~98% |
 | Capital–Labour Ratio | ~95% |
 | Capex Intensity | ~97% |
-| Capex Load | ~88% (EBITDA is the main gap) |
+| Capex Load | ~81% (missing EBITDA is the main gap; EBITDA ≤ 0 also skipped) |
 
 ### 6. HALO visualisation
 
@@ -171,7 +173,7 @@ Charts:
 | `fixed_asset_share` | float | Raw ratio |
 | `capital_labour_ratio` | float | EUR tangible assets per employee |
 | `capex_intensity` | float | Raw ratio (negative = Yahoo convention) |
-| `capex_load` | float | Raw ratio (negative = Yahoo convention) |
+| `capex_load` | float | Raw ratio (negative = Yahoo convention); `NaN` unless EBITDA > 0 |
 | `*_pct` | float | Percentile rank (0–1) for each ratio above |
 | `halo_score` | float | Mean of available percentiles (0–1) |
 
@@ -183,8 +185,8 @@ Charts:
 2. **Yahoo Finance coverage** — fundamentals are not guaranteed for every European listing; some fields (especially `ebitda`, `employees`) have lower coverage.
 3. **Ticker mapping** — auto-resolution works for most names; 68 required manual overrides. New index reviews may introduce more mismatches.
 4. **Fiscal period mismatch** — each company reports on its own year-end; we take the latest annual value, not a harmonised fiscal date.
-5. **FX** — spot rates applied to mixed-period fundamentals; fine for ranking, not for precise level comparisons.
-6. **Capex sign** — Yahoo reports capex as negative; ratios retain the sign; percentiles use absolute value.
+5. **FX** — spot rates applied to mixed-period fundamentals; fine for ranking, not for precise level comparisons. Conversion uses each company's reporting currency (`financialCurrency`); where Yahoo doesn't provide it, the trading currency is assumed.
+6. **Capex sign** — Yahoo reports capex as negative; ratios retain the sign; percentiles use absolute value. Capex Load is skipped for EBITDA ≤ 0.
 
 ---
 
