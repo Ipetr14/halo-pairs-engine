@@ -64,3 +64,17 @@ at 0.5, stop at 3.5, and 60-trading-day maximum holding period. Signals are
 observed at a close and are executable at the next available close. Use
 `--include-formation-history` only to inspect the calculations; it is not valid
 backtest data.
+
+## Baseline backtest
+
+Run the no-HALO baseline book with monthly walk-forward pair formation:
+
+```bash
+python scripts/run_backtest.py --start 2025-01-01 --end 2026-07-10
+```
+
+For each month, the command forms pairs using only the preceding 252 trading
+days, selects up to 20 positive-hedge-ratio candidates by cointegration p-value,
+and applies next-close execution with 10 bp per traded leg. It writes a
+per-trade ledger, a daily marked-to-market equity curve, formation history, and
+metadata to `data/derived/baseline_backtest/`.

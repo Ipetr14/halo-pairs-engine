@@ -206,6 +206,8 @@ tempCodeRunnerFile.py
 # Regenerable market-data pulls (the pipeline and metadata schema are committed).
 data/derived/*.parquet
 data/derived/*_metadata.json
+data/derived/**/*.parquet
+data/derived/**/*_metadata.json
 
 # Ruff stuff:
 .ruff_cache/

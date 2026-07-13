@@ -85,8 +85,9 @@ configuration before execution.
 - **Time exit:** close after 60 trading days **(provisional)**, or at the monthly
   reformation date, whichever comes first.
 - **Position sizing:** equal gross exposure per active pair, dollar-neutral at
-  entry. Portfolio-level leverage and maximum concurrent-pair limits must be
-  stated in the run configuration.
+  entry. **Initial provisional configuration:** maximum 20 concurrent pairs and
+  1.0× gross portfolio exposure; each selected pair receives one twentieth of
+  gross exposure. Both values are recorded in the run configuration.
 - **No overlap:** only one position may be open for a given pair at once.
 
 Signals are executed at the next available adjusted close after they are
