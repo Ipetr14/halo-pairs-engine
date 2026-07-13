@@ -29,3 +29,21 @@ The command exits non-zero when fewer than 550 tickers have at least 252 daily
 observations. Use `--allow-below-minimum` only to inspect an incomplete pull.
 Prices are sourced from Yahoo Finance via `yfinance`; they are suitable for the
 research prototype but should be validated before any production use.
+
+## Candidate-pair formation
+
+After fetching prices, form a point-in-time candidate-pair snapshot with the
+agreed first-pass definitions: 252 trading-day formation window, absolute return
+correlation of at least 0.60, then Engle–Granger cointegration p-value at most
+0.05.
+
+```bash
+python -m pip install -r requirements.txt
+python scripts/form_pairs.py
+```
+
+The output `data/derived/candidate_pairs.parquet` contains accepted pairs and
+their correlation, cointegration statistic and p-value, OLS hedge ratio,
+intercept, and formation-window details. Pass `--as-of YYYY-MM-DD` to recreate
+a historical formation snapshot. The backtester will later call the same logic
+on each monthly formation date; this command is the initial inspection tool.

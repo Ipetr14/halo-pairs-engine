@@ -57,6 +57,7 @@ HALO constraint below.
 
 1. Calculate daily log returns over the formation window.
 2. Apply a correlation prefilter: absolute Pearson correlation at least **0.60
+   (provisional)**, using at least **220 overlapping price observations
    (provisional)**.
 3. Test surviving pairs with the Engle–Granger cointegration test on log prices.
 4. A pair is eligible when its cointegration p-value is at most **0.05
@@ -155,4 +156,3 @@ the append-only `docs/lab-notebook.md`.
 2. Set the portfolio maximum number of concurrent pairs and gross leverage.
 3. Decide whether invalid half-life estimates exclude a pair in v1.
 4. Set the HALO-factor regression window and materiality/veto threshold before M4.
-
