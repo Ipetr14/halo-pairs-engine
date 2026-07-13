@@ -47,3 +47,20 @@ their correlation, cointegration statistic and p-value, OLS hedge ratio,
 intercept, and formation-window details. Pass `--as-of YYYY-MM-DD` to recreate
 a historical formation snapshot. The backtester will later call the same logic
 on each monthly formation date; this command is the initial inspection tool.
+
+## Spread model and signals
+
+Generate a monitoring signal series for formed pairs with a 60-day rolling OLS
+hedge ratio and z-score. The default uses only data *after* each pair's
+formation date, preventing a selected-later pair from being presented as a
+historical backtest.
+
+```bash
+python scripts/generate_signals.py
+```
+
+The configuration defaults are: entry at absolute z-score 2.0, convergence exit
+at 0.5, stop at 3.5, and 60-trading-day maximum holding period. Signals are
+observed at a close and are executable at the next available close. Use
+`--include-formation-history` only to inspect the calculations; it is not valid
+backtest data.
