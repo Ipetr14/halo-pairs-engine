@@ -1,0 +1,6 @@
+# Python 3.14-compatible pins. Update deliberately and record the resulting
+# versions in each data-pull metadata sidecar.
+pandas==3.0.3
+pyarrow==25.0.0
+yfinance==1.5.1
+statsmodels==0.14.6
