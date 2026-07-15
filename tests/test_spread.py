@@ -7,10 +7,29 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from src.pairs.spread import SignalConfig, apply_signal_rules, calculate_rolling_spread
+from src.pairs.spread import (
+    SignalConfig,
+    apply_signal_rules,
+    calculate_rolling_spread,
+    estimate_half_life,
+)
 
 
 class SpreadTests(unittest.TestCase):
+    def test_half_life_recovers_known_error_correction_speed(self) -> None:
+        spread = pd.Series([0.8**step for step in range(80)])
+        self.assertAlmostEqual(estimate_half_life(spread), -np.log(2.0) / -0.2, places=6)
+
+    def test_half_life_is_missing_without_mean_reversion(self) -> None:
+        divergent_spread = pd.Series([1.1**step for step in range(80)])
+        self.assertTrue(np.isnan(estimate_half_life(divergent_spread)))
+        self.assertTrue(np.isnan(estimate_half_life(pd.Series([1.0] * 80))))
+
+    def test_half_life_requires_enough_observations(self) -> None:
+        self.assertTrue(np.isnan(estimate_half_life(pd.Series([1.0, 0.8, 0.64]))))
+        with self.assertRaises(ValueError):
+            estimate_half_life(pd.Series([1.0, 0.8, 0.64]), minimum_observations=2)
+
     def test_rolling_ols_recovers_known_hedge_ratio(self) -> None:
         index = pd.date_range("2025-01-01", periods=140, freq="B")
         log_b = np.linspace(4.0, 4.8, len(index))
@@ -36,6 +55,15 @@ class SpreadTests(unittest.TestCase):
         self.assertEqual(output["signal"].iloc[0], "enter_long_spread")
         self.assertEqual(output["signal"].iloc[1], "exit_stop")
         self.assertEqual(output["position_after"].iloc[1], 0)
+
+    def test_signal_rules_exit_at_maximum_holding_period(self) -> None:
+        index = pd.date_range("2025-01-01", periods=4, freq="B")
+        spread = pd.DataFrame({"zscore": [2.1, 1.5, 1.4, 1.3]}, index=index)
+        config = SignalConfig(max_holding_days=3)
+        output = apply_signal_rules(spread, config)
+        self.assertEqual(output["signal"].tolist(), ["enter_short_spread", "hold", "hold", "exit_time"])
+        self.assertEqual(output["exit_reason"].iloc[-1], "time")
+        self.assertEqual(output["position_after"].iloc[-1], 0)
 
 
 if __name__ == "__main__":

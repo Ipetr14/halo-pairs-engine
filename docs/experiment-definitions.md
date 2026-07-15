@@ -111,7 +111,7 @@ observed. This deliberately avoids same-close look-ahead.
 | **Broken trade** | A trade whose first exit is the stop exit (`abs(z) >= 3.5`). |
 | **Timed-out trade** | A trade closed by the 60-day limit or reformation, without first converging or stopping. This is reported separately; it is not silently counted as converged. |
 | **Win** | Net P&L after transaction costs is positive. A win is not the same as convergence. |
-| **Half-life** | Estimated mean-reversion half-life of the formation-period spread. Invalid or non-positive mean-reversion estimates are recorded as missing and do not qualify a pair unless a later configuration explicitly sets a rule. |
+| **Half-life** | Estimated from the formation-period regression `delta_spread_t = alpha + speed × spread_(t-1)` as `-ln(2) / speed`, in trading observations. A non-negative speed, degenerate spread, or insufficient sample is recorded as missing and does not qualify a pair unless a later configuration explicitly sets a rule. |
 
 ## Books to compare
 
@@ -155,5 +155,5 @@ the append-only `docs/lab-notebook.md`.
 
 1. Confirm the provisional thresholds and cost assumption with both owners.
 2. Set the portfolio maximum number of concurrent pairs and gross leverage.
-3. Decide whether invalid half-life estimates exclude a pair in v1.
+3. **Resolved for v1:** invalid half-life estimates exclude a pair, following the outcome definition above.
 4. Set the HALO-factor regression window and materiality/veto threshold before M4.

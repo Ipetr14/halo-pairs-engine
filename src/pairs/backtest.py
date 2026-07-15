@@ -41,7 +41,7 @@ class BacktestConfig:
 
 LEDGER_COLUMNS = [
     "formation_date", "formation_end", "ticker_a", "ticker_b", "correlation",
-    "cointegration_pvalue", "hedge_ratio", "entry_signal_date", "entry_date",
+    "cointegration_pvalue", "hedge_ratio", "half_life", "entry_signal_date", "entry_date",
     "exit_signal_date", "exit_date", "direction", "entry_price_a", "entry_price_b",
     "exit_price_a", "exit_price_b", "gross_notional", "entry_cost", "exit_cost",
     "gross_pnl", "net_pnl", "net_return", "holding_days", "exit_reason",
@@ -118,6 +118,7 @@ def _trade_record(
         "correlation": pair["correlation"],
         "cointegration_pvalue": pair["cointegration_pvalue"],
         "hedge_ratio": pair["hedge_ratio"],
+        "half_life": pair.get("half_life", np.nan),
         "entry_signal_date": entry_signal.name,
         "entry_date": entry.name,
         "exit_signal_date": exit_signal.name if exit_signal is not None else pd.NaT,

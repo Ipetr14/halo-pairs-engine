@@ -44,14 +44,17 @@ python scripts/form_pairs.py
 
 The output `data/derived/candidate_pairs.parquet` contains accepted pairs and
 their correlation, cointegration statistic and p-value, OLS hedge ratio,
-intercept, and formation-window details. Pass `--as-of YYYY-MM-DD` to recreate
+intercept, estimated formation-spread half-life in trading observations, and
+formation-window details. Pairs with invalid or non-mean-reverting half-life
+estimates are counted in metadata and excluded. Pass `--as-of YYYY-MM-DD` to recreate
 a historical formation snapshot. The backtester will later call the same logic
 on each monthly formation date; this command is the initial inspection tool.
 
 ## Spread model and signals
 
 Generate a monitoring signal series for formed pairs with a 60-day rolling OLS
-hedge ratio and z-score. The default uses only data *after* each pair's
+hedge ratio and z-score. Each signal row carries the pair's formation-period
+half-life for downstream evaluation. The default uses only data *after* each pair's
 formation date, preventing a selected-later pair from being presented as a
 historical backtest.
 

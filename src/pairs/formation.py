@@ -14,6 +14,8 @@ import numpy as np
 import pandas as pd
 from statsmodels.tsa.stattools import coint
 
+from src.pairs.spread import estimate_half_life
+
 
 LOGGER = logging.getLogger(__name__)
 REQUIRED_PRICE_COLUMNS = {"date", "yahoo_ticker", "adjusted_close"}
@@ -32,6 +34,7 @@ class FormationSummary:
     correlation_candidates: int
     cointegration_tests: int
     cointegration_errors: int
+    invalid_half_life_estimates: int
     accepted_pairs: int
     correlation_threshold: float
     cointegration_pvalue_threshold: float
@@ -102,6 +105,7 @@ def form_candidate_pairs(
     records: list[dict[str, Any]] = []
     tested = 0
     errors = 0
+    invalid_half_lives = 0
     for left_index, right_index in candidate_indices:
         left_ticker = str(correlations.index[left_index])
         right_ticker = str(correlations.columns[right_index])
@@ -122,6 +126,11 @@ def form_candidate_pairs(
         tested += 1
         if not np.isfinite(pvalue) or pvalue > cointegration_pvalue_threshold:
             continue
+        spread = left_log - intercept - hedge_ratio * right_log
+        half_life = estimate_half_life(spread)
+        if not np.isfinite(half_life):
+            invalid_half_lives += 1
+            continue
         records.append(
             {
                 "ticker_a": left_ticker,
@@ -136,13 +145,14 @@ def form_candidate_pairs(
                 "critical_value_10pct": float(critical_values[2]),
                 "hedge_ratio": hedge_ratio,
                 "intercept": intercept,
+                "half_life": half_life,
             }
         )
 
     columns = [
         "ticker_a", "ticker_b", "correlation", "return_observations", "price_observations",
         "cointegration_statistic", "cointegration_pvalue", "critical_value_1pct",
-        "critical_value_5pct", "critical_value_10pct", "hedge_ratio", "intercept",
+        "critical_value_5pct", "critical_value_10pct", "hedge_ratio", "intercept", "half_life",
     ]
     candidates = pd.DataFrame(records, columns=columns)
     if not candidates.empty:
@@ -154,6 +164,7 @@ def form_candidate_pairs(
         "correlation_candidates": int(len(candidate_indices)),
         "cointegration_tests": tested,
         "cointegration_errors": errors,
+        "invalid_half_life_estimates": invalid_half_lives,
     }
 
 
@@ -198,6 +209,7 @@ def run_formation_pipeline(
         correlation_candidates=counts["correlation_candidates"],
         cointegration_tests=counts["cointegration_tests"],
         cointegration_errors=counts["cointegration_errors"],
+        invalid_half_life_estimates=counts["invalid_half_life_estimates"],
         accepted_pairs=len(candidates),
         correlation_threshold=correlation_threshold,
         cointegration_pvalue_threshold=cointegration_pvalue_threshold,

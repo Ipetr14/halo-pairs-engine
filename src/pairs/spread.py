@@ -17,6 +17,45 @@ REQUIRED_PRICE_COLUMNS = {"date", "yahoo_ticker", "adjusted_close"}
 REQUIRED_PAIR_COLUMNS = {"ticker_a", "ticker_b"}
 
 
+def estimate_half_life(spread: pd.Series, minimum_observations: int = 20) -> float:
+    """Estimate a spread's mean-reversion half-life in trading observations.
+
+    The first-pass estimator fits the discrete error-correction regression
+    ``delta_spread_t = alpha + speed * spread_(t-1)`` and returns
+    ``-log(2) / speed``. A non-negative speed does not imply mean reversion, so
+    it is represented as missing, as required by the experiment contract.
+    """
+    if minimum_observations < 3:
+        raise ValueError("minimum_observations must be at least 3")
+
+    clean = pd.to_numeric(pd.Series(spread), errors="coerce").replace(
+        [np.inf, -np.inf], np.nan
+    ).dropna()
+    if len(clean) < minimum_observations:
+        return float("nan")
+
+    regression = pd.concat(
+        [clean.shift(1).rename("lagged_spread"), clean.diff().rename("spread_change")],
+        axis=1,
+    ).dropna()
+    if len(regression) < minimum_observations - 1:
+        return float("nan")
+
+    lagged = regression["lagged_spread"].to_numpy(dtype=float)
+    if np.isclose(np.var(lagged), 0.0):
+        return float("nan")
+
+    design = np.column_stack((np.ones(len(regression)), lagged))
+    _, speed = np.linalg.lstsq(
+        design, regression["spread_change"].to_numpy(dtype=float), rcond=None
+    )[0]
+    if not np.isfinite(speed) or speed >= 0:
+        return float("nan")
+
+    half_life = -np.log(2.0) / speed
+    return float(half_life) if np.isfinite(half_life) and half_life > 0 else float("nan")
+
+
 @dataclass(frozen=True)
 class SignalConfig:
     """First-pass rules agreed in docs/experiment-definitions.md."""
@@ -202,10 +241,11 @@ def run_signal_pipeline(
             pair_prices = prices.loc[pd.to_datetime(prices["date"]) > pd.Timestamp(formation_end)]
         pair_signals = generate_pair_signals(pair_prices, ticker_a, ticker_b, config)
         if not pair_signals.empty:
+            pair_signals.insert(3, "half_life", getattr(pair, "half_life", np.nan))
             generated.append(pair_signals)
 
     output_columns = [
-        "date", "ticker_a", "ticker_b", "price_a", "price_b", "log_price_a", "log_price_b",
+        "date", "ticker_a", "ticker_b", "half_life", "price_a", "price_b", "log_price_a", "log_price_b",
         "hedge_ratio", "intercept", "spread", "spread_mean", "spread_std", "zscore",
         "position_before", "position_after", "holding_days", "signal", "exit_reason",
     ]
@@ -214,6 +254,7 @@ def run_signal_pipeline(
     output.to_parquet(output_path, index=False)
     summary = {
         "pairs_requested": len(pairs),
+        "pairs_with_valid_half_life": int(pairs["half_life"].notna().sum()) if "half_life" in pairs else 0,
         "pairs_with_signal_history": int(output[["ticker_a", "ticker_b"]].drop_duplicates().shape[0]) if not output.empty else 0,
         "signal_rows": len(output),
         "entry_events": int(output["signal"].str.startswith("enter_").sum()) if not output.empty else 0,
