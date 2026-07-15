@@ -12,19 +12,32 @@ import sys
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-from src.pairs.formation import run_formation_pipeline
+from src.pairs.formation import run_formation_pipeline  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--prices", type=Path, default=REPO_ROOT / "data" / "derived" / "prices.parquet")
-    parser.add_argument("--as-of", help="Formation end date (inclusive, YYYY-MM-DD). Defaults to latest price date.")
+    parser.add_argument(
+        "--prices", type=Path, default=REPO_ROOT / "data" / "derived" / "prices.parquet"
+    )
+    parser.add_argument(
+        "--as-of",
+        help="Formation end date (inclusive, YYYY-MM-DD). Defaults to latest price date.",
+    )
     parser.add_argument("--lookback", type=int, default=252)
     parser.add_argument("--correlation-threshold", type=float, default=0.60)
     parser.add_argument("--cointegration-pvalue-threshold", type=float, default=0.05)
     parser.add_argument("--minimum-price-observations", type=int, default=220)
-    parser.add_argument("--output", type=Path, default=REPO_ROOT / "data" / "derived" / "candidate_pairs.parquet")
-    parser.add_argument("--metadata", type=Path, default=REPO_ROOT / "data" / "derived" / "candidate_pairs_metadata.json")
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=REPO_ROOT / "data" / "derived" / "candidate_pairs.parquet",
+    )
+    parser.add_argument(
+        "--metadata",
+        type=Path,
+        default=REPO_ROOT / "data" / "derived" / "candidate_pairs_metadata.json",
+    )
     return parser.parse_args()
 
 

@@ -54,9 +54,10 @@ on each monthly formation date; this command is the initial inspection tool.
 
 Generate a monitoring signal series for formed pairs with a 60-day rolling OLS
 hedge ratio and z-score. Each signal row carries the pair's formation-period
-half-life for downstream evaluation. The default uses only data *after* each pair's
-formation date, preventing a selected-later pair from being presented as a
-historical backtest.
+half-life for downstream evaluation. The default emits only dates *after* each
+pair's formation date, while retaining the minimum preceding history needed to
+warm the rolling estimates. This prevents a selected-later pair from being
+presented as a historical backtest without delaying its first valid live signal.
 
 ```bash
 python scripts/generate_signals.py

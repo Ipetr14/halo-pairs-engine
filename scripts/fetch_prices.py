@@ -12,7 +12,7 @@ import sys
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-from src.data.prices import run_price_pipeline
+from src.data.prices import run_price_pipeline  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
@@ -24,10 +24,22 @@ def parse_args() -> argparse.Namespace:
         default=REPO_ROOT / "HALO estimation" / "stoxx600_halo_ratios.csv",
         help="HALO-score CSV containing yahoo_ticker and halo_score.",
     )
-    parser.add_argument("--start", default=str(today - timedelta(days=365 * 6)), help="Inclusive YYYY-MM-DD.")
-    parser.add_argument("--end", default=str(today + timedelta(days=1)), help="Exclusive YYYY-MM-DD.")
-    parser.add_argument("--output", type=Path, default=REPO_ROOT / "data" / "derived" / "prices.parquet")
-    parser.add_argument("--metadata", type=Path, default=REPO_ROOT / "data" / "derived" / "prices_metadata.json")
+    parser.add_argument(
+        "--start",
+        default=str(today - timedelta(days=365 * 6)),
+        help="Inclusive YYYY-MM-DD.",
+    )
+    parser.add_argument(
+        "--end", default=str(today + timedelta(days=1)), help="Exclusive YYYY-MM-DD."
+    )
+    parser.add_argument(
+        "--output", type=Path, default=REPO_ROOT / "data" / "derived" / "prices.parquet"
+    )
+    parser.add_argument(
+        "--metadata",
+        type=Path,
+        default=REPO_ROOT / "data" / "derived" / "prices_metadata.json",
+    )
     parser.add_argument("--batch-size", type=int, default=100)
     parser.add_argument("--pause-seconds", type=float, default=0.25)
     parser.add_argument("--min-usable-tickers", type=int, default=550)
@@ -63,7 +75,10 @@ def main() -> int:
         summary.requested_tickers,
         summary.min_observations,
     )
-    if summary.usable_tickers < summary.minimum_required_tickers and not args.allow_below_minimum:
+    if (
+        summary.usable_tickers < summary.minimum_required_tickers
+        and not args.allow_below_minimum
+    ):
         logging.error(
             "M1 gate failed: %s usable tickers, expected at least %s. See %s.",
             summary.usable_tickers,

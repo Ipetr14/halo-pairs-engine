@@ -12,16 +12,22 @@ import sys
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-from src.pairs.backtest import BacktestConfig, run_backtest
-from src.pairs.spread import SignalConfig
+from src.pairs.backtest import BacktestConfig, run_backtest  # noqa: E402
+from src.pairs.spread import SignalConfig  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--prices", type=Path, default=REPO_ROOT / "data" / "derived" / "prices.parquet")
+    parser.add_argument(
+        "--prices", type=Path, default=REPO_ROOT / "data" / "derived" / "prices.parquet"
+    )
     parser.add_argument("--start", default="2025-01-01")
     parser.add_argument("--end", default="2026-07-10")
-    parser.add_argument("--output-dir", type=Path, default=REPO_ROOT / "data" / "derived" / "baseline_backtest")
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=REPO_ROOT / "data" / "derived" / "baseline_backtest",
+    )
     parser.add_argument("--max-concurrent-pairs", type=int, default=20)
     parser.add_argument("--gross-leverage", type=float, default=1.0)
     parser.add_argument("--transaction-cost-bps", type=float, default=10.0)
@@ -46,7 +52,12 @@ def main() -> int:
         signals=SignalConfig(),
     )
     summary = run_backtest(args.prices, args.output_dir, args.start, args.end, config)
-    logging.info("Completed %s trades; total return %.2f%%; max drawdown %.2f%%.", summary["trade_count"], summary["total_return"] * 100, summary["max_drawdown"] * 100)
+    logging.info(
+        "Completed %s trades; total return %.2f%%; max drawdown %.2f%%.",
+        summary["trade_count"],
+        summary["total_return"] * 100,
+        summary["max_drawdown"] * 100,
+    )
     return 0
 
 

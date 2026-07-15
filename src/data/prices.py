@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timezone
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
-import json
 import logging
 import time
 
 import pandas as pd
 import yfinance as yf
+
+from src.utils import package_versions, write_json
 
 
 LOGGER = logging.getLogger(__name__)
@@ -53,6 +53,8 @@ def load_halo_universe(path: Path) -> pd.DataFrame:
             "HALO universe has duplicate Yahoo tickers: "
             + ", ".join(duplicated.head(10).tolist())
         )
+    if universe.empty:
+        raise ValueError("HALO universe has no tickers with non-missing scores")
     return universe
 
 
@@ -100,15 +102,32 @@ def download_adjusted_closes(
     Batching avoids one failed Yahoo request discarding the whole universe. Any
     ticker with no data after batch download is retried individually once.
     """
+    if batch_size < 1:
+        raise ValueError("batch_size must be positive")
+    if pause_seconds < 0:
+        raise ValueError("pause_seconds cannot be negative")
+    if not tickers:
+        return pd.DataFrame(index=pd.DatetimeIndex([], name="date")), []
+
     batches: list[pd.DataFrame] = []
     for offset in range(0, len(tickers), batch_size):
         batch = tickers[offset : offset + batch_size]
-        LOGGER.info("Downloading batch %s–%s of %s", offset + 1, offset + len(batch), len(tickers))
+        LOGGER.info(
+            "Downloading batch %s–%s of %s",
+            offset + 1,
+            offset + len(batch),
+            len(tickers),
+        )
         try:
             batches.append(_download_batch(batch, start, end))
-        except Exception as error:  # Retrying individuals yields a useful failure report.
-            LOGGER.warning("Batch failed (%s); retrying its tickers individually", error)
-            batches.append(pd.DataFrame(columns=batch, index=pd.DatetimeIndex([], name="date")))
+        except Exception as error:
+            # Individual retries below produce a useful ticker-level failure report.
+            LOGGER.warning(
+                "Batch failed (%s); retrying its tickers individually", error
+            )
+            batches.append(
+                pd.DataFrame(columns=batch, index=pd.DatetimeIndex([], name="date"))
+            )
         if pause_seconds:
             time.sleep(pause_seconds)
 
@@ -128,7 +147,9 @@ def download_adjusted_closes(
                 time.sleep(pause_seconds)
         if retries:
             retry_prices = pd.concat(retries, axis=1)
-            prices = prices.combine_first(retry_prices).reindex(columns=tickers).sort_index()
+            prices = (
+                prices.combine_first(retry_prices).reindex(columns=tickers).sort_index()
+            )
 
     failed = prices.columns[prices.notna().sum(axis=0).eq(0)].tolist()
     return prices, failed
@@ -150,13 +171,6 @@ def to_long_prices(prices: pd.DataFrame) -> pd.DataFrame:
     return long_prices.sort_values(["date", "yahoo_ticker"], ignore_index=True)
 
 
-def package_version(package: str) -> str | None:
-    try:
-        return version(package)
-    except PackageNotFoundError:
-        return None
-
-
 def build_metadata(
     summary: DownloadSummary,
     source_universe: Path,
@@ -173,11 +187,7 @@ def build_metadata(
         "requested_end_exclusive": end,
         "source_universe": str(source_universe),
         "batch_size": batch_size,
-        "package_versions": {
-            "pandas": package_version("pandas"),
-            "pyarrow": package_version("pyarrow"),
-            "yfinance": package_version("yfinance"),
-        },
+        "package_versions": package_versions("pandas", "pyarrow", "yfinance"),
         "summary": asdict(summary),
         "limitations": [
             "The universe is a 2026 STOXX selection-list approximation and is survivorship-biased.",
@@ -202,6 +212,8 @@ def run_price_pipeline(
     """Fetch, validate, and persist the daily adjusted-close price dataset."""
     if date.fromisoformat(start) >= date.fromisoformat(end):
         raise ValueError("start must be earlier than end")
+    if min_usable_tickers < 1 or min_observations < 1:
+        raise ValueError("minimum ticker and observation thresholds must be positive")
 
     universe = load_halo_universe(universe_path)
     tickers = universe["yahoo_ticker"].tolist()
@@ -214,7 +226,9 @@ def run_price_pipeline(
         retry_missing=retry_missing,
     )
     observations = prices.notna().sum(axis=0)
-    insufficient = observations.loc[(observations > 0) & (observations < min_observations)].index.tolist()
+    insufficient = observations.loc[
+        (observations > 0) & (observations < min_observations)
+    ].index.tolist()
     usable = observations.loc[observations >= min_observations].index.tolist()
     long_prices = to_long_prices(prices)
 
@@ -229,9 +243,15 @@ def run_price_pipeline(
         rows_written=len(long_prices),
         failed_tickers=failed,
         insufficient_history_tickers=insufficient,
-        first_price_date=(str(long_prices["date"].min().date()) if not long_prices.empty else None),
-        last_price_date=(str(long_prices["date"].max().date()) if not long_prices.empty else None),
+        first_price_date=(
+            str(long_prices["date"].min().date()) if not long_prices.empty else None
+        ),
+        last_price_date=(
+            str(long_prices["date"].max().date()) if not long_prices.empty else None
+        ),
     )
-    metadata_path.parent.mkdir(parents=True, exist_ok=True)
-    metadata_path.write_text(json.dumps(build_metadata(summary, universe_path, start, end, batch_size), indent=2) + "\n")
+    write_json(
+        metadata_path,
+        build_metadata(summary, universe_path, start, end, batch_size),
+    )
     return summary

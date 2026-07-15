@@ -12,15 +12,29 @@ import sys
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-from src.pairs.spread import SignalConfig, run_signal_pipeline
+from src.pairs.spread import SignalConfig, run_signal_pipeline  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--prices", type=Path, default=REPO_ROOT / "data" / "derived" / "prices.parquet")
-    parser.add_argument("--pairs", type=Path, default=REPO_ROOT / "data" / "derived" / "candidate_pairs.parquet")
-    parser.add_argument("--output", type=Path, default=REPO_ROOT / "data" / "derived" / "pair_signals.parquet")
-    parser.add_argument("--metadata", type=Path, default=REPO_ROOT / "data" / "derived" / "pair_signals_metadata.json")
+    parser.add_argument(
+        "--prices", type=Path, default=REPO_ROOT / "data" / "derived" / "prices.parquet"
+    )
+    parser.add_argument(
+        "--pairs",
+        type=Path,
+        default=REPO_ROOT / "data" / "derived" / "candidate_pairs.parquet",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=REPO_ROOT / "data" / "derived" / "pair_signals.parquet",
+    )
+    parser.add_argument(
+        "--metadata",
+        type=Path,
+        default=REPO_ROOT / "data" / "derived" / "pair_signals_metadata.json",
+    )
     parser.add_argument("--hedge-window", type=int, default=60)
     parser.add_argument("--zscore-window", type=int, default=60)
     parser.add_argument("--entry-zscore", type=float, default=2.0)
@@ -54,7 +68,13 @@ def main() -> int:
         config=config,
         include_formation_history=args.include_formation_history,
     )
-    logging.info("Generated %s signal rows for %s pairs (%s entries, %s exits).", summary["signal_rows"], summary["pairs_with_signal_history"], summary["entry_events"], summary["exit_events"])
+    logging.info(
+        "Generated %s signal rows for %s pairs (%s entries, %s exits).",
+        summary["signal_rows"],
+        summary["pairs_with_signal_history"],
+        summary["entry_events"],
+        summary["exit_events"],
+    )
     return 0
 
 

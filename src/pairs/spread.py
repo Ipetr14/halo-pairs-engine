@@ -4,17 +4,39 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
-import json
 
 import numpy as np
 import pandas as pd
 
+from src.data.frames import aligned_pair_prices, long_prices_to_matrix
+from src.utils import package_versions, write_json
+
 
 REQUIRED_PRICE_COLUMNS = {"date", "yahoo_ticker", "adjusted_close"}
 REQUIRED_PAIR_COLUMNS = {"ticker_a", "ticker_b"}
+SIGNAL_OUTPUT_COLUMNS = [
+    "date",
+    "ticker_a",
+    "ticker_b",
+    "half_life",
+    "price_a",
+    "price_b",
+    "log_price_a",
+    "log_price_b",
+    "hedge_ratio",
+    "intercept",
+    "spread",
+    "spread_mean",
+    "spread_std",
+    "zscore",
+    "position_before",
+    "position_after",
+    "holding_days",
+    "signal",
+    "exit_reason",
+]
 
 
 def estimate_half_life(spread: pd.Series, minimum_observations: int = 20) -> float:
@@ -28,32 +50,25 @@ def estimate_half_life(spread: pd.Series, minimum_observations: int = 20) -> flo
     if minimum_observations < 3:
         raise ValueError("minimum_observations must be at least 3")
 
-    clean = pd.to_numeric(pd.Series(spread), errors="coerce").replace(
-        [np.inf, -np.inf], np.nan
-    ).dropna()
-    if len(clean) < minimum_observations:
+    values = pd.to_numeric(pd.Series(spread), errors="coerce").to_numpy(dtype=float)
+    values = values[np.isfinite(values)]
+    if len(values) < minimum_observations:
         return float("nan")
 
-    regression = pd.concat(
-        [clean.shift(1).rename("lagged_spread"), clean.diff().rename("spread_change")],
-        axis=1,
-    ).dropna()
-    if len(regression) < minimum_observations - 1:
-        return float("nan")
-
-    lagged = regression["lagged_spread"].to_numpy(dtype=float)
+    lagged = values[:-1]
     if np.isclose(np.var(lagged), 0.0):
         return float("nan")
 
-    design = np.column_stack((np.ones(len(regression)), lagged))
-    _, speed = np.linalg.lstsq(
-        design, regression["spread_change"].to_numpy(dtype=float), rcond=None
-    )[0]
+    changes = np.diff(values)
+    design = np.column_stack((np.ones(len(lagged)), lagged))
+    _, speed = np.linalg.lstsq(design, changes, rcond=None)[0]
     if not np.isfinite(speed) or speed >= 0:
         return float("nan")
 
     half_life = -np.log(2.0) / speed
-    return float(half_life) if np.isfinite(half_life) and half_life > 0 else float("nan")
+    return (
+        float(half_life) if np.isfinite(half_life) and half_life > 0 else float("nan")
+    )
 
 
 @dataclass(frozen=True)
@@ -67,6 +82,11 @@ class SignalConfig:
     stop_zscore: float = 3.5
     max_holding_days: int = 60
 
+    @property
+    def warmup_observations(self) -> int:
+        """Rows needed before the first fully formed rolling z-score."""
+        return self.hedge_window + self.zscore_window - 2
+
     def validate(self) -> None:
         if self.hedge_window < 2 or self.zscore_window < 2:
             raise ValueError("hedge_window and zscore_window must each be at least 2")
@@ -76,19 +96,15 @@ class SignalConfig:
             raise ValueError("max_holding_days must be positive")
 
 
-def pair_price_frame(prices: pd.DataFrame, ticker_a: str, ticker_b: str) -> pd.DataFrame:
+def pair_price_frame(
+    prices: pd.DataFrame, ticker_a: str, ticker_b: str
+) -> pd.DataFrame:
     """Return aligned positive closes for one pair, without filling holidays."""
     missing = REQUIRED_PRICE_COLUMNS.difference(prices.columns)
     if missing:
         raise ValueError(f"Price data is missing columns: {sorted(missing)}")
-    pair = prices.loc[prices["yahoo_ticker"].isin([ticker_a, ticker_b])].copy()
-    pair["date"] = pd.to_datetime(pair["date"])
-    pair["adjusted_close"] = pd.to_numeric(pair["adjusted_close"], errors="coerce")
-    pair = pair.loc[pair["adjusted_close"] > 0]
-    wide = pair.pivot(index="date", columns="yahoo_ticker", values="adjusted_close")
-    if ticker_a not in wide.columns or ticker_b not in wide.columns:
-        return pd.DataFrame(columns=["price_a", "price_b"], index=pd.DatetimeIndex([], name="date"))
-    return wide.loc[:, [ticker_a, ticker_b]].dropna().rename(columns={ticker_a: "price_a", ticker_b: "price_b"})
+    pair = prices.loc[prices["yahoo_ticker"].isin([ticker_a, ticker_b])]
+    return aligned_pair_prices(long_prices_to_matrix(pair), ticker_a, ticker_b)
 
 
 def calculate_rolling_spread(
@@ -110,20 +126,37 @@ def calculate_rolling_spread(
     frame["log_price_b"] = np.log(frame["price_b"])
 
     min_periods = config.hedge_window
-    mean_a = frame["log_price_a"].rolling(config.hedge_window, min_periods=min_periods).mean()
-    mean_b = frame["log_price_b"].rolling(config.hedge_window, min_periods=min_periods).mean()
-    covariance = frame["log_price_a"].rolling(config.hedge_window, min_periods=min_periods).cov(frame["log_price_b"])
-    variance_b = frame["log_price_b"].rolling(config.hedge_window, min_periods=min_periods).var(ddof=1)
+    rolling_a = frame["log_price_a"].rolling(
+        config.hedge_window, min_periods=min_periods
+    )
+    rolling_b = frame["log_price_b"].rolling(
+        config.hedge_window, min_periods=min_periods
+    )
+    mean_a = rolling_a.mean()
+    mean_b = rolling_b.mean()
+    covariance = rolling_a.cov(frame["log_price_b"])
+    variance_b = rolling_b.var(ddof=1)
     frame["hedge_ratio"] = covariance / variance_b.replace(0, np.nan)
     frame["intercept"] = mean_a - frame["hedge_ratio"] * mean_b
-    frame["spread"] = frame["log_price_a"] - frame["intercept"] - frame["hedge_ratio"] * frame["log_price_b"]
-    frame["spread_mean"] = frame["spread"].rolling(config.zscore_window, min_periods=config.zscore_window).mean()
-    frame["spread_std"] = frame["spread"].rolling(config.zscore_window, min_periods=config.zscore_window).std(ddof=1)
-    frame["zscore"] = (frame["spread"] - frame["spread_mean"]) / frame["spread_std"].replace(0, np.nan)
+    frame["spread"] = (
+        frame["log_price_a"]
+        - frame["intercept"]
+        - frame["hedge_ratio"] * frame["log_price_b"]
+    )
+    rolling_spread = frame["spread"].rolling(
+        config.zscore_window, min_periods=config.zscore_window
+    )
+    frame["spread_mean"] = rolling_spread.mean()
+    frame["spread_std"] = rolling_spread.std(ddof=1)
+    frame["zscore"] = (frame["spread"] - frame["spread_mean"]) / frame[
+        "spread_std"
+    ].replace(0, np.nan)
     return frame
 
 
-def apply_signal_rules(spread_frame: pd.DataFrame, config: SignalConfig = SignalConfig()) -> pd.DataFrame:
+def apply_signal_rules(
+    spread_frame: pd.DataFrame, config: SignalConfig = SignalConfig()
+) -> pd.DataFrame:
     """Apply entry, exit, stop, and maximum-holding rules to z-scores.
 
     `position_after` is +1 for long spread (long A / short B) and -1 for short
@@ -179,11 +212,19 @@ def apply_signal_rules(spread_frame: pd.DataFrame, config: SignalConfig = Signal
         signal_history.append(signal)
         exit_reasons.append(exit_reason)
 
-    signals["position_before"] = pd.Series(positions_before, index=signals.index, dtype="int8")
-    signals["position_after"] = pd.Series(positions_after, index=signals.index, dtype="int8")
-    signals["holding_days"] = pd.Series(holding_days_history, index=signals.index, dtype="int16")
+    signals["position_before"] = pd.Series(
+        positions_before, index=signals.index, dtype="int8"
+    )
+    signals["position_after"] = pd.Series(
+        positions_after, index=signals.index, dtype="int8"
+    )
+    signals["holding_days"] = pd.Series(
+        holding_days_history, index=signals.index, dtype="int16"
+    )
     signals["signal"] = pd.Series(signal_history, index=signals.index, dtype="string")
-    signals["exit_reason"] = pd.Series(exit_reasons, index=signals.index, dtype="string")
+    signals["exit_reason"] = pd.Series(
+        exit_reasons, index=signals.index, dtype="string"
+    )
     return signals
 
 
@@ -195,19 +236,43 @@ def generate_pair_signals(
 ) -> pd.DataFrame:
     """Generate the full observable spread/signal history for one fixed pair."""
     aligned = pair_price_frame(prices, ticker_a, ticker_b)
+    return _generate_aligned_signals(aligned, ticker_a, ticker_b, config)
+
+
+def _generate_aligned_signals(
+    aligned: pd.DataFrame,
+    ticker_a: str,
+    ticker_b: str,
+    config: SignalConfig,
+    signal_start_exclusive: pd.Timestamp | None = None,
+) -> pd.DataFrame:
+    """Generate signals from an already aligned pair price frame."""
     if aligned.empty:
         return pd.DataFrame()
-    signals = apply_signal_rules(calculate_rolling_spread(aligned, config), config)
+    spread = calculate_rolling_spread(aligned, config)
+    if signal_start_exclusive is not None:
+        spread = spread.loc[spread.index > signal_start_exclusive]
+    if spread.empty:
+        return pd.DataFrame()
+    signals = apply_signal_rules(spread, config)
     signals.insert(0, "ticker_b", ticker_b)
     signals.insert(0, "ticker_a", ticker_a)
     return signals.reset_index(names="date")
 
 
-def _package_version(package: str) -> str | None:
-    try:
-        return version(package)
-    except PackageNotFoundError:
-        return None
+def _signal_price_window(
+    aligned: pd.DataFrame,
+    formation_end: pd.Timestamp,
+    config: SignalConfig,
+) -> pd.DataFrame:
+    """Keep only the pre-formation rows needed to warm rolling statistics."""
+    future = aligned.loc[aligned.index > formation_end]
+    if future.empty:
+        return future
+    warmup = aligned.loc[aligned.index <= formation_end].tail(
+        config.warmup_observations
+    )
+    return pd.concat([warmup, future])
 
 
 def run_signal_pipeline(
@@ -226,7 +291,7 @@ def run_signal_pipeline(
     inside its monthly walk-forward loop.
     """
     config.validate()
-    prices = pd.read_parquet(price_path)
+    price_matrix = long_prices_to_matrix(pd.read_parquet(price_path))
     pairs = pd.read_parquet(pairs_path)
     missing = REQUIRED_PAIR_COLUMNS.difference(pairs.columns)
     if missing:
@@ -235,30 +300,50 @@ def run_signal_pipeline(
     generated: list[pd.DataFrame] = []
     for pair in pairs.itertuples(index=False):
         ticker_a, ticker_b = pair.ticker_a, pair.ticker_b
-        pair_prices = prices
+        aligned = aligned_pair_prices(price_matrix, ticker_a, ticker_b)
         formation_end = getattr(pair, "formation_end", None)
-        if not include_formation_history and formation_end is not None:
-            pair_prices = prices.loc[pd.to_datetime(prices["date"]) > pd.Timestamp(formation_end)]
-        pair_signals = generate_pair_signals(pair_prices, ticker_a, ticker_b, config)
+        signal_start = (
+            pd.Timestamp(formation_end)
+            if not include_formation_history and formation_end is not None
+            else None
+        )
+        if signal_start is not None:
+            aligned = _signal_price_window(aligned, signal_start, config)
+        pair_signals = _generate_aligned_signals(
+            aligned,
+            ticker_a,
+            ticker_b,
+            config,
+            signal_start_exclusive=signal_start,
+        )
         if not pair_signals.empty:
             pair_signals.insert(3, "half_life", getattr(pair, "half_life", np.nan))
             generated.append(pair_signals)
 
-    output_columns = [
-        "date", "ticker_a", "ticker_b", "half_life", "price_a", "price_b", "log_price_a", "log_price_b",
-        "hedge_ratio", "intercept", "spread", "spread_mean", "spread_std", "zscore",
-        "position_before", "position_after", "holding_days", "signal", "exit_reason",
-    ]
-    output = pd.concat(generated, ignore_index=True) if generated else pd.DataFrame(columns=output_columns)
+    output = (
+        pd.concat(generated, ignore_index=True)
+        if generated
+        else pd.DataFrame(columns=SIGNAL_OUTPUT_COLUMNS)
+    )
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output.to_parquet(output_path, index=False)
     summary = {
         "pairs_requested": len(pairs),
-        "pairs_with_valid_half_life": int(pairs["half_life"].notna().sum()) if "half_life" in pairs else 0,
-        "pairs_with_signal_history": int(output[["ticker_a", "ticker_b"]].drop_duplicates().shape[0]) if not output.empty else 0,
+        "pairs_with_valid_half_life": (
+            int(pairs["half_life"].notna().sum()) if "half_life" in pairs else 0
+        ),
+        "pairs_with_signal_history": (
+            int(output[["ticker_a", "ticker_b"]].drop_duplicates().shape[0])
+            if not output.empty
+            else 0
+        ),
         "signal_rows": len(output),
-        "entry_events": int(output["signal"].str.startswith("enter_").sum()) if not output.empty else 0,
-        "exit_events": int(output["signal"].str.startswith("exit_").sum()) if not output.empty else 0,
+        "entry_events": int(output["signal"].str.startswith("enter_").sum())
+        if not output.empty
+        else 0,
+        "exit_events": int(output["signal"].str.startswith("exit_").sum())
+        if not output.empty
+        else 0,
     }
     metadata = {
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -266,10 +351,9 @@ def run_signal_pipeline(
         "source_pairs": str(pairs_path),
         "include_formation_history": include_formation_history,
         "config": asdict(config),
-        "package_versions": {"numpy": _package_version("numpy"), "pandas": _package_version("pandas")},
+        "package_versions": package_versions("numpy", "pandas"),
         "summary": summary,
         "execution_timing": "Signals observed at a close are executable at the next available close.",
     }
-    metadata_path.parent.mkdir(parents=True, exist_ok=True)
-    metadata_path.write_text(json.dumps(metadata, indent=2) + "\n")
+    write_json(metadata_path, metadata)
     return summary
