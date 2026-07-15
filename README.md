@@ -79,5 +79,10 @@ python scripts/run_backtest.py --start 2025-01-01 --end 2026-07-10
 For each month, the command forms pairs using only the preceding 252 trading
 days, selects up to 20 positive-hedge-ratio candidates by cointegration p-value,
 and applies next-close execution with 10 bp per traded leg. It writes a
-per-trade ledger, a daily marked-to-market equity curve, formation history, and
-metadata to `data/derived/baseline_backtest/`.
+per-trade ledger with formation statistics, costs, half-life, and adverse and
+favourable excursions; a daily gross/net marked-to-market equity curve with
+exposure; formation history; and reproducibility metadata to
+`data/derived/baseline_backtest/`. The summary includes gross and net return,
+annualised volatility, Sharpe ratio, drawdown, exposure time, convergence,
+broken-pair, timeout, and net-win rates. Trades still open on the requested end
+date are closed at the last available close and labelled `end_of_backtest`.

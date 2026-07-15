@@ -84,6 +84,8 @@ configuration before execution.
 - **Stop exit:** close when `abs(z-score) >= 3.5` **(provisional)**.
 - **Time exit:** close after 60 trading days **(provisional)**, or at the monthly
   reformation date, whichever comes first.
+- **Evaluation-end exit:** a position still open on the requested final date is
+  closed at that date's last available pair close and labelled `end_of_backtest`.
 - **Position sizing:** equal gross exposure per active pair, dollar-neutral at
   entry. **Initial provisional configuration:** maximum 20 concurrent pairs and
   1.0× gross portfolio exposure; each selected pair receives one twentieth of
@@ -101,7 +103,9 @@ observed. This deliberately avoids same-close look-ahead.
   experiment and explicitly reported as exclusions.
 - **Ledger:** each trade records entry/exit dates and prices, direction, hedge
   ratio, gross and net P&L, costs, holding days, maximum adverse excursion,
-  maximum favourable excursion, exit reason, and formation statistics.
+  maximum favourable excursion, exit reason, and formation statistics. Holding
+  days count aligned trading-price transitions. Excursions are gross
+  marked-to-market returns relative to the pair's allocated gross notional.
 
 ## Definitions of outcomes
 
@@ -109,7 +113,7 @@ observed. This deliberately avoids same-close look-ahead.
 |---|---|
 | **Converged trade** | A trade whose first exit is the convergence exit (`abs(z) <= 0.5`) before a stop, time exit, or reformation exit. |
 | **Broken trade** | A trade whose first exit is the stop exit (`abs(z) >= 3.5`). |
-| **Timed-out trade** | A trade closed by the 60-day limit or reformation, without first converging or stopping. This is reported separately; it is not silently counted as converged. |
+| **Timed-out trade** | A trade closed by the 60-day limit, reformation, or evaluation end, without first converging or stopping. This is reported separately; it is not silently counted as converged. |
 | **Win** | Net P&L after transaction costs is positive. A win is not the same as convergence. |
 | **Half-life** | Estimated from the formation-period regression `delta_spread_t = alpha + speed × spread_(t-1)` as `-ln(2) / speed`, in trading observations. A non-negative speed, degenerate spread, or insufficient sample is recorded as missing and does not qualify a pair unless a later configuration explicitly sets a rule. |
 
