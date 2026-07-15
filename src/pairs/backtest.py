@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 from src.data.frames import aligned_pair_prices, load_price_matrix
-from src.pairs.formation import form_candidate_pairs
+from src.pairs.formation import form_candidate_pairs, load_halo_scores
 from src.pairs.spread import SignalConfig, apply_signal_rules, calculate_rolling_spread
 from src.utils import git_state, package_versions, write_json
 
@@ -27,6 +27,9 @@ class BacktestConfig:
     gross_leverage: float = 1.0
     transaction_cost_per_leg: float = 0.001
     require_positive_hedge_ratio: bool = True
+    halo_scores_path: Path | None = None
+    max_halo_gap: float | None = None
+    min_halo_gap: float | None = None
     signals: SignalConfig = SignalConfig()
 
     def validate(self) -> None:
@@ -40,6 +43,18 @@ class BacktestConfig:
             raise ValueError("gross_leverage must be positive")
         if not 0 <= self.transaction_cost_per_leg < 1:
             raise ValueError("transaction_cost_per_leg must be in [0, 1)")
+        if self.max_halo_gap is not None and not 0 <= self.max_halo_gap <= 1:
+            raise ValueError("max_halo_gap must be in [0, 1]")
+        if self.min_halo_gap is not None and not 0 <= self.min_halo_gap <= 1:
+            raise ValueError("min_halo_gap must be in [0, 1]")
+        if self.max_halo_gap is not None and self.min_halo_gap is not None:
+            raise ValueError("max_halo_gap and min_halo_gap cannot both be configured")
+        if (
+            self.max_halo_gap is not None or self.min_halo_gap is not None
+        ) and self.halo_scores_path is None:
+            raise ValueError(
+                "halo_scores_path is required when a HALO gap bound is configured"
+            )
         self.signals.validate()
 
 
@@ -49,6 +64,9 @@ LEDGER_COLUMNS = [
     "formation_end",
     "ticker_a",
     "ticker_b",
+    "halo_score_a",
+    "halo_score_b",
+    "halo_gap",
     "correlation",
     "return_observations",
     "price_observations",
@@ -148,9 +166,10 @@ def _trade_record(
     gross_pnl = shares_a * (exit["price_a"] - entry["price_a"]) + shares_b * (
         exit["price_b"] - entry["price_b"]
     )
-    # The experiment contract charges the configured rate to each of two legs.
-    entry_cost = gross_notional * transaction_cost_per_leg * 2
-    exit_cost = gross_notional * transaction_cost_per_leg * 2
+    # Each leg carries gross_notional / 2, so charging the per-leg rate on both
+    # legs costs gross_notional * rate per side, not double that.
+    entry_cost = gross_notional * transaction_cost_per_leg
+    exit_cost = gross_notional * transaction_cost_per_leg
     net_pnl = gross_pnl - entry_cost - exit_cost
     path = prices.loc[entry.name : exit.name]
     path_pnl = shares_a * (path["price_a"] - entry["price_a"]) + shares_b * (
@@ -163,6 +182,9 @@ def _trade_record(
         "formation_end": formation_end,
         "ticker_a": pair["ticker_a"],
         "ticker_b": pair["ticker_b"],
+        "halo_score_a": pair.get("halo_score_a", np.nan),
+        "halo_score_b": pair.get("halo_score_b", np.nan),
+        "halo_gap": pair.get("halo_gap", np.nan),
         "correlation": pair["correlation"],
         "return_observations": pair.get("return_observations", np.nan),
         "price_observations": pair.get("price_observations", np.nan),
@@ -230,17 +252,25 @@ def simulate_pair_window(
     pair: pd.Series,
     formation_date: pd.Timestamp,
     formation_end: pd.Timestamp,
-    end_exclusive: pd.Timestamp,
+    entry_end_exclusive: pd.Timestamp,
+    hard_end_exclusive: pd.Timestamp,
     gross_notional: float,
     config: BacktestConfig,
-    forced_exit_reason: str = "reformation",
+    open_until: pd.Timestamp | None = None,
 ) -> list[SimulatedTrade]:
-    """Trade one formed pair from the next session until monthly reformation."""
+    """Trade one formed pair, entering only before the next monthly reformation.
+
+    Entries must execute before ``entry_end_exclusive`` (the next formation
+    date), but open positions run to their natural convergence, stop, or time
+    exits; only ``hard_end_exclusive`` (the backtest end) force-closes them.
+    Entries executing on or before ``open_until`` are skipped so a pair
+    re-selected while an earlier trade is still open cannot double up.
+    """
     aligned = aligned_pair_prices(
         matrix,
         pair["ticker_a"],
         pair["ticker_b"],
-        end_exclusive=end_exclusive,
+        end_exclusive=hard_end_exclusive,
     )
     if aligned.empty:
         return []
@@ -251,20 +281,27 @@ def simulate_pair_window(
     aligned = pd.concat([warmup, future])
     spread = calculate_rolling_spread(aligned, config.signals)
     trade_period = spread.loc[
-        (spread.index >= formation_date) & (spread.index < end_exclusive)
+        (spread.index >= formation_date) & (spread.index < hard_end_exclusive)
     ]
     signals = apply_signal_rules(trade_period, config.signals)
     trades: list[SimulatedTrade] = []
     open_trade: tuple[pd.Series, pd.Series, str] | None = None
 
     for event_date, event in signals.loc[signals["signal"].ne("hold")].iterrows():
-        execution = _event_execution_row(signals, event_date, end_exclusive)
+        execution = _event_execution_row(signals, event_date, hard_end_exclusive)
         if execution is None:
             continue
-        if event["signal"] == "enter_long_spread" and open_trade is None:
-            open_trade = (event, execution, "long_spread")
-        elif event["signal"] == "enter_short_spread" and open_trade is None:
-            open_trade = (event, execution, "short_spread")
+        if event["signal"].startswith("enter_") and open_trade is None:
+            if execution.name >= entry_end_exclusive:
+                continue
+            if open_until is not None and execution.name <= open_until:
+                continue
+            direction = (
+                "long_spread"
+                if event["signal"] == "enter_long_spread"
+                else "short_spread"
+            )
+            open_trade = (event, execution, direction)
         elif event["signal"].startswith("exit_") and open_trade is not None:
             entry_signal, entry, direction = open_trade
             path = aligned.loc[entry.name : execution.name, ["price_a", "price_b"]]
@@ -288,7 +325,7 @@ def simulate_pair_window(
     if open_trade is not None:
         entry_signal, entry, direction = open_trade
         closeable = aligned.loc[
-            (aligned.index >= entry.name) & (aligned.index < end_exclusive)
+            (aligned.index >= entry.name) & (aligned.index < hard_end_exclusive)
         ]
         if len(closeable) >= 1:
             forced_exit = closeable.iloc[-1]
@@ -304,7 +341,7 @@ def simulate_pair_window(
                 direction,
                 gross_notional,
                 config.transaction_cost_per_leg,
-                forced_exit_reason,
+                "end_of_backtest",
                 path,
             )
             trades.append(SimulatedTrade(record, path))
@@ -397,12 +434,19 @@ def run_backtest(
     start: str,
     end: str,
     config: BacktestConfig = BacktestConfig(),
+    *,
+    book: str = "baseline_no_halo_constraint",
 ) -> dict[str, Any]:
-    """Run the baseline no-HALO monthly walk-forward pairs backtest."""
+    """Run a monthly walk-forward pairs backtest."""
     config.validate()
     if pd.Timestamp(start) > pd.Timestamp(end):
         raise ValueError("start must be on or before end")
     matrix = load_price_matrix(price_path)
+    halo_scores = (
+        load_halo_scores(config.halo_scores_path)
+        if config.halo_scores_path is not None
+        else None
+    )
     formation_dates = monthly_formation_dates(matrix.index, start, end)
     evaluation_index = matrix.index[
         (matrix.index >= pd.Timestamp(start)) & (matrix.index <= pd.Timestamp(end))
@@ -413,16 +457,18 @@ def run_backtest(
     records: list[dict[str, Any]] = []
     formation_rows: list[dict[str, Any]] = []
     gross_notional = config.gross_leverage / config.max_concurrent_pairs
+    hard_end_exclusive = pd.Timestamp(end) + pd.Timedelta(days=1)
+    pair_open_until: dict[tuple[str, str], pd.Timestamp] = {}
 
     for offset, formation_date in enumerate(formation_dates):
         prior_dates = matrix.index[matrix.index < formation_date]
         if len(prior_dates) < config.formation_lookback:
             continue
         formation_end = prior_dates[-1]
-        end_exclusive = (
+        entry_end_exclusive = (
             formation_dates[offset + 1]
             if offset + 1 < len(formation_dates)
-            else pd.Timestamp(end) + pd.Timedelta(days=1)
+            else hard_end_exclusive
         )
         window = matrix.loc[matrix.index <= formation_end].tail(
             config.formation_lookback
@@ -432,6 +478,9 @@ def run_backtest(
             correlation_threshold=config.correlation_threshold,
             cointegration_pvalue_threshold=config.cointegration_pvalue_threshold,
             minimum_price_observations=config.minimum_price_observations,
+            halo_scores=halo_scores,
+            max_halo_gap=config.max_halo_gap,
+            min_halo_gap=config.min_halo_gap,
         )
         if config.require_positive_hedge_ratio:
             candidates = candidates.loc[candidates["hedge_ratio"] > 0]
@@ -448,22 +497,26 @@ def run_backtest(
             }
         )
         for _, pair in selected.iterrows():
+            pair_key = (str(pair["ticker_a"]), str(pair["ticker_b"]))
             trades = simulate_pair_window(
                 matrix,
                 pair,
                 formation_date,
                 formation_end,
-                end_exclusive,
+                entry_end_exclusive,
+                hard_end_exclusive,
                 gross_notional,
                 config,
-                forced_exit_reason=(
-                    "end_of_backtest"
-                    if offset == len(formation_dates) - 1
-                    else "reformation"
-                ),
+                open_until=pair_open_until.get(pair_key),
             )
             for trade in trades:
                 records.append(trade.record)
+                exit_date = trade.record["exit_date"]
+                if (
+                    pair_key not in pair_open_until
+                    or exit_date > pair_open_until[pair_key]
+                ):
+                    pair_open_until[pair_key] = exit_date
                 _add_trade_mark_to_market(
                     daily_gross_pnl,
                     daily_costs,
@@ -491,6 +544,10 @@ def run_backtest(
     formations = pd.DataFrame(formation_rows)
     summary = performance_summary(ledger, equity_curve)
     summary.update({"formation_count": len(formations), "start": start, "end": end})
+    serialised_config = asdict(config)
+    serialised_config["halo_scores_path"] = (
+        str(config.halo_scores_path) if config.halo_scores_path is not None else None
+    )
 
     output_dir.mkdir(parents=True, exist_ok=True)
     ledger.to_parquet(output_dir / "trade_ledger.parquet", index=False)
@@ -501,7 +558,7 @@ def run_backtest(
         {
             "schema_version": 1,
             "created_at_utc": datetime.now(timezone.utc).isoformat(),
-            "book": "baseline_no_halo_constraint",
+            "book": book,
             "source_prices": str(price_path),
             "source_price_metadata": _source_price_metadata(price_path),
             **git_state(Path(__file__).resolve().parents[2]),
@@ -512,7 +569,7 @@ def run_backtest(
                 "price_tickers": len(matrix.columns),
                 "evaluation_price_dates": len(evaluation_index),
             },
-            "config": {**asdict(config), "signals": asdict(config.signals)},
+            "config": serialised_config,
             "summary": summary,
             "metric_definitions": {
                 "returns": "Cumulative P&L divided by initial portfolio equity of 1.0.",
@@ -528,6 +585,7 @@ def run_backtest(
                 "Current universe is survivorship-biased.",
                 "The benchmark uses a current HALO universe but applies no HALO constraint.",
                 "Short borrow, funding, taxes, and market impact are excluded.",
+                "Positions carried past monthly reformation can push gross exposure above the configured leverage; see maximum_gross_exposure.",
             ],
         },
     )

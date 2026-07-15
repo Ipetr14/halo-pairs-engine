@@ -208,6 +208,7 @@ data/derived/*.parquet
 data/derived/*_metadata.json
 data/derived/**/*.parquet
 data/derived/**/*_metadata.json
+data/derived/halo_books/halo_universe.csv
 
 # Ruff stuff:
 .ruff_cache/

@@ -21,6 +21,9 @@ LOGGER = logging.getLogger(__name__)
 CANDIDATE_COLUMNS = [
     "ticker_a",
     "ticker_b",
+    "halo_score_a",
+    "halo_score_b",
+    "halo_gap",
     "correlation",
     "return_observations",
     "price_observations",
@@ -33,6 +36,40 @@ CANDIDATE_COLUMNS = [
     "intercept",
     "half_life",
 ]
+
+
+def load_halo_scores(path: Path) -> pd.Series:
+    """Load and validate HALO scores indexed by Yahoo ticker."""
+    scores = pd.read_csv(path)
+    required = {"yahoo_ticker", "halo_score"}
+    missing = required.difference(scores.columns)
+    if missing:
+        raise ValueError(f"HALO scores are missing columns: {sorted(missing)}")
+
+    tickers = scores["yahoo_ticker"].astype("string").str.strip()
+    if tickers.isna().any() or tickers.eq("").any():
+        raise ValueError("HALO scores contain blank Yahoo tickers")
+    duplicated = tickers[tickers.duplicated()]
+    if not duplicated.empty:
+        raise ValueError(
+            "HALO scores contain duplicate Yahoo tickers: "
+            + ", ".join(duplicated.head(10).tolist())
+        )
+
+    raw_scores = scores["halo_score"]
+    numeric_scores = pd.to_numeric(raw_scores, errors="coerce")
+    nonblank = raw_scores.notna() & raw_scores.astype("string").str.strip().ne("")
+    if (nonblank & numeric_scores.isna()).any():
+        raise ValueError("Non-missing HALO scores must be numeric")
+    valid_scores = numeric_scores.dropna()
+    if not valid_scores.between(0, 1, inclusive="both").all():
+        raise ValueError("HALO scores must be in [0, 1]")
+
+    return pd.Series(
+        numeric_scores.to_numpy(dtype=float),
+        index=pd.Index(tickers.astype(str), name="yahoo_ticker"),
+        name="halo_score",
+    )
 
 
 @dataclass(frozen=True)
@@ -73,6 +110,9 @@ def form_candidate_pairs(
     correlation_threshold: float = 0.60,
     cointegration_pvalue_threshold: float = 0.05,
     minimum_price_observations: int = 220,
+    halo_scores: pd.Series | None = None,
+    max_halo_gap: float | None = None,
+    min_halo_gap: float | None = None,
 ) -> tuple[pd.DataFrame, dict[str, int]]:
     """Apply the correlation prefilter then Engle–Granger test to one window.
 
@@ -85,6 +125,12 @@ def form_candidate_pairs(
         raise ValueError("cointegration_pvalue_threshold must be in (0, 1]")
     if minimum_price_observations < 3:
         raise ValueError("minimum_price_observations must be at least 3")
+    if max_halo_gap is not None and not 0 <= max_halo_gap <= 1:
+        raise ValueError("max_halo_gap must be in [0, 1]")
+    if min_halo_gap is not None and not 0 <= min_halo_gap <= 1:
+        raise ValueError("min_halo_gap must be in [0, 1]")
+    if max_halo_gap is not None and min_halo_gap is not None:
+        raise ValueError("max_halo_gap and min_halo_gap cannot both be configured")
 
     numeric_prices = prices.apply(pd.to_numeric, errors="coerce")
     numeric_prices = numeric_prices.where(numeric_prices > 0)
@@ -107,6 +153,7 @@ def form_candidate_pairs(
     tested = 0
     errors = 0
     invalid_half_lives = 0
+    halo_gap_exclusions = 0
     for left_index, right_index in candidate_indices:
         left_ticker = str(correlations.index[left_index])
         right_ticker = str(correlations.columns[right_index])
@@ -136,10 +183,38 @@ def form_candidate_pairs(
         if not np.isfinite(half_life):
             invalid_half_lives += 1
             continue
+        halo_score_a = (
+            float(halo_scores.get(left_ticker, np.nan))
+            if halo_scores is not None
+            else np.nan
+        )
+        halo_score_b = (
+            float(halo_scores.get(right_ticker, np.nan))
+            if halo_scores is not None
+            else np.nan
+        )
+        halo_gap = (
+            abs(halo_score_a - halo_score_b)
+            if np.isfinite(halo_score_a) and np.isfinite(halo_score_b)
+            else np.nan
+        )
+        if max_halo_gap is not None and (
+            not np.isfinite(halo_gap) or halo_gap > max_halo_gap
+        ):
+            halo_gap_exclusions += 1
+            continue
+        if min_halo_gap is not None and (
+            not np.isfinite(halo_gap) or halo_gap < min_halo_gap
+        ):
+            halo_gap_exclusions += 1
+            continue
         records.append(
             {
                 "ticker_a": left_ticker,
                 "ticker_b": right_ticker,
+                "halo_score_a": halo_score_a,
+                "halo_score_b": halo_score_b,
+                "halo_gap": halo_gap,
                 "correlation": float(correlations.iat[left_index, right_index]),
                 "return_observations": len(pair_prices) - 1,
                 "price_observations": int(len(pair_prices)),
@@ -167,6 +242,7 @@ def form_candidate_pairs(
         "cointegration_tests": tested,
         "cointegration_errors": errors,
         "invalid_half_life_estimates": invalid_half_lives,
+        "halo_gap_exclusions": halo_gap_exclusions,
     }
 
 

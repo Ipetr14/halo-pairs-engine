@@ -11,7 +11,8 @@ to companies with similar HALO scores reduce broken pairs and/or improve
 risk-adjusted outcomes?
 
 Values marked **provisional** are sensible first-pass defaults. Change them only
-through a documented experiment revision; do not change them mid-run.
+through a documented experiment revision; do not change them mid-run. The M3
+pre-registration below freezes the stated values for that study.
 
 ## Data and universe
 
@@ -23,9 +24,10 @@ through a documented experiment revision; do not change them mid-run.
 - **Price field:** daily adjusted close. This incorporates splits and dividends
   as supplied by Yahoo Finance.
 - **Price history:** at least five years, subject to availability.
-- **Usable name:** a ticker with a non-missing HALO score and sufficient adjusted
-  close observations for the formation window. M1 is accepted only when the
-  joined universe has at least 550 usable names.
+- **Usable name:** a ticker with sufficient adjusted-close observations for the
+  formation window. HALO-score availability is recorded separately. M1 is
+  accepted only when at least 550 joined names have both sufficient observations
+  and a non-missing HALO score.
 - **Survivorship limitation:** the current universe is a 2026 STOXX selection-list
   approximation, not historical membership. Results must be labelled
   *survivorship-biased* until point-in-time universes are added.
@@ -43,9 +45,10 @@ through a documented experiment revision; do not change them mid-run.
 - **Formation window (provisional):** trailing 252 trading days.
 - **Reformation cadence (provisional):** monthly, on the first trading day of
   each month. Pair selection uses only observations available before that date.
-- **Trading window (provisional):** from each formation date until the next
-  monthly formation date. Open positions are closed and eligibility is refreshed
-  at reformation.
+- **Trading window (provisional):** new entries are allowed from each formation
+  date until the next monthly formation date. Open positions are not closed at
+  reformation: they run to their own convergence, stop, or time exits. A pair
+  re-selected while it still has an open position may not open a second one.
 
 No future price, score, or constituent information may be used when forming a
 pair or generating a signal for a date.
@@ -82,8 +85,8 @@ configuration before execution.
   negative z-score.
 - **Convergence exit:** close when `abs(z-score) <= 0.5` **(provisional)**.
 - **Stop exit:** close when `abs(z-score) >= 3.5` **(provisional)**.
-- **Time exit:** close after 60 trading days **(provisional)**, or at the monthly
-  reformation date, whichever comes first.
+- **Time exit:** close after 60 trading days **(provisional)**. Positions are
+  not force-closed at the monthly reformation date.
 - **Evaluation-end exit:** a position still open on the requested final date is
   closed at that date's last available pair close and labelled `end_of_backtest`.
 - **Position sizing:** equal gross exposure per active pair, dollar-neutral at
@@ -97,8 +100,10 @@ observed. This deliberately avoids same-close look-ahead.
 
 ## Costs and accounting
 
-- **Transaction cost (provisional):** 10 basis points per traded leg per side
-  (20 bp to enter a two-leg pair and 20 bp to exit it; 40 bp round trip).
+- **Transaction cost (provisional):** 10 basis points of each leg's traded
+  notional per side. Because each leg carries half the pair's gross notional,
+  entering a two-leg pair costs 10 bp of pair gross notional, and a full round
+  trip costs 20 bp of pair gross notional.
 - **Short borrow, funding, taxes, and market impact:** excluded from the initial
   experiment and explicitly reported as exclusions.
 - **Ledger:** each trade records entry/exit dates and prices, direction, hedge
@@ -111,25 +116,67 @@ observed. This deliberately avoids same-close look-ahead.
 
 | Outcome | Definition |
 |---|---|
-| **Converged trade** | A trade whose first exit is the convergence exit (`abs(z) <= 0.5`) before a stop, time exit, or reformation exit. |
+| **Converged trade** | A trade whose first exit is the convergence exit (`abs(z) <= 0.5`) before a stop or time exit. |
 | **Broken trade** | A trade whose first exit is the stop exit (`abs(z) >= 3.5`). |
-| **Timed-out trade** | A trade closed by the 60-day limit, reformation, or evaluation end, without first converging or stopping. This is reported separately; it is not silently counted as converged. |
+| **Timed-out trade** | A trade closed by the 60-day limit or evaluation end, without first converging or stopping. This is reported separately; it is not silently counted as converged. |
 | **Win** | Net P&L after transaction costs is positive. A win is not the same as convergence. |
 | **Half-life** | Estimated from the formation-period regression `delta_spread_t = alpha + speed × spread_(t-1)` as `-ln(2) / speed`, in trading observations. A non-negative speed, degenerate spread, or insufficient sample is recorded as missing and does not qualify a pair unless a later configuration explicitly sets a rule. |
 
-## Books to compare
+## M3 pre-registration — HALO gap study
 
-All parameters, price data, formation dates, sizing, and costs are the same in
-both books.
+This section records the M3 design before results are produced. M3 uses
+`HALO estimation/stoxx600_halo_ratios.csv` as its score source, joined to prices
+on `yahoo_ticker`. For a pair,
+`halo_gap = abs(halo_score_A - halo_score_B)`.
+
+### Books and periods
 
 | Book | Pair eligibility |
 |---|---|
-| **Baseline** | Correlation and cointegration rules only. No HALO constraint. |
-| **HALO-constrained** | Baseline rules plus `abs(halo_score_A - halo_score_B) <= 0.10` (10 percentile points; provisional default). |
-| **HALO-factor veto** *(M4)* | HALO-constrained rules plus a veto when the live spread move is materially explained by the daily high-HALO minus low-HALO factor. The regression window and veto threshold must be defined before this book is run. |
+| **Baseline** | Correlation and cointegration rules only; no HALO-score or HALO-gap constraint. |
+| **Similar HALO** | Baseline rules plus `halo_gap <= 0.10`. |
+| **Different HALO** | Baseline rules plus `halo_gap >= 0.30`. |
 
-The HALO-gap threshold is a formation-time rule: it must not be changed because
-of how a particular later trade performed.
+The Similar HALO and Different HALO books exclude pairs for which either score
+is missing. The Baseline book does not impose this exclusion. HALO-gap
+eligibility is evaluated at formation and must not be changed in response to
+later trade performance.
+
+- **Main evaluation period:** 2021-01-01 through 2026-07-10.
+- **HALO repricing subperiod:** 2025-01-01 through 2026-07-10.
+
+All three books use identical price data, formation dates, candidate ranking,
+trading rules, execution timing, position sizing, costs, and portfolio
+accounting. Only the book eligibility rules above differ. The numeric
+configuration in this document is frozen for M3 before results are inspected.
+
+### Primary metrics and inference
+
+The pre-registered primary metrics are broken-pair rate, convergence rate, and
+net Sharpe ratio, reported for each book in both evaluation periods.
+Uncertainty in book comparisons is estimated with a pair-clustered bootstrap
+using 1,000 resamples and random seed 42.
+
+Two trade-level logistic models are fitted: one for convergence and one for a
+stop exit. Each model uses `halo_gap` as the explanatory variable and controls
+for formation-period cointegration p-value, correlation, estimated half-life,
+and a same-country indicator.
+
+As a threshold sensitivity analysis, rerun the Similar HALO book with maximum
+HALO gaps of 0.05, 0.10, 0.15, 0.20, and 0.30. These are pre-specified
+sensitivity runs, not thresholds selected after viewing performance.
+
+### Limitations
+
+The HALO scores are a current snapshot applied to historical periods, creating
+look-ahead bias. The 2026 STOXX universe approximation also creates survivorship
+bias. M3 results must carry both limitations and must not be described as a
+point-in-time investable backtest.
+
+The **HALO-factor veto** is reserved for M4: it adds a veto to the Similar HALO
+book when the live spread move is materially explained by the daily high-HALO
+minus low-HALO factor. Its regression window and veto threshold must be defined
+before that book is run.
 
 ## Required evaluation outputs
 
@@ -140,13 +187,14 @@ For each book and each evaluation window, produce:
 - convergence, broken-pair, timed-out, and net-win rates;
 - median and distribution of holding period and estimated half-life;
 - per-pair ledger and portfolio equity curve;
-- comparison table: baseline minus HALO-constrained outcomes;
+- comparison tables for Baseline, Similar HALO, and Different HALO outcomes;
 - `P(convergence)` by HALO-gap bucket with confidence intervals for the final
   convergence-vs-gap chart.
 
-M3 is accepted when the comparison includes at least broken-pair rate and
-drawdown. M4 adds the factor-veto results and confidence bands to the money
-chart.
+M3 is accepted when both pre-registered periods include the three primary
+metrics, the pair-clustered bootstrap, both logistic models, and the threshold
+sensitivity analysis. M4 adds the factor-veto results and confidence bands to
+the money chart.
 
 ## Reproducibility and decision log
 
@@ -157,7 +205,8 @@ the append-only `docs/lab-notebook.md`.
 
 ## Open decisions before the first baseline run
 
-1. Confirm the provisional thresholds and cost assumption with both owners.
+1. Document any revision to the remaining provisional thresholds or cost
+   assumption before a non-M3 run; M3 uses the frozen values above.
 2. Set the portfolio maximum number of concurrent pairs and gross leverage.
 3. **Resolved for v1:** invalid half-life estimates exclude a pair, following the outcome definition above.
 4. Set the HALO-factor regression window and materiality/veto threshold before M4.

@@ -79,7 +79,9 @@ python scripts/run_backtest.py --start 2025-01-01 --end 2026-07-10
 
 For each month, the command forms pairs using only the preceding 252 trading
 days, selects up to 20 positive-hedge-ratio candidates by cointegration p-value,
-and applies next-close execution with 10 bp per traded leg. It writes a
+and applies next-close execution with 10 bp per traded leg. New entries stop at
+the next monthly reformation, but open positions run to their own convergence,
+stop, or time exits rather than being force-closed each month. It writes a
 per-trade ledger with formation statistics, costs, half-life, and adverse and
 favourable excursions; a daily gross/net marked-to-market equity curve with
 exposure; formation history; and reproducibility metadata to
@@ -87,3 +89,38 @@ exposure; formation history; and reproducibility metadata to
 annualised volatility, Sharpe ratio, drawdown, exposure time, convergence,
 broken-pair, timeout, and net-win rates. Trades still open on the requested end
 date are closed at the last available close and labelled `end_of_backtest`.
+
+## Pre-registered M3 HALO gap study
+
+The planned `scripts/run_halo_books.py` entry point will run the pre-registered
+HALO gap comparison. Its anticipated usage is:
+
+```bash
+python scripts/run_halo_books.py \
+  --start 2021-01-01 \
+  --end 2026-07-10 \
+  --repricing-start 2025-01-01 \
+  --bootstrap-resamples 1000 \
+  --seed 42
+```
+
+The run will join `HALO estimation/stoxx600_halo_ratios.csv` to prices on
+`yahoo_ticker` and compare the unconstrained Baseline book with Similar HALO
+(`halo_gap <= 0.10`) and Different HALO (`halo_gap >= 0.30`) books. All other
+trading settings remain identical. The detailed metrics, models, sensitivity
+thresholds, and known data limitations are fixed in
+[`docs/experiment-definitions.md`](docs/experiment-definitions.md).
+
+Expected derived artifacts under `data/derived/halo_gap_study/` are:
+
+- `book_metrics.csv` — period-by-book primary and supporting metrics;
+- `trade_ledger.parquet` and `equity_curves.parquet` — book-labelled trade and
+  daily portfolio records;
+- `bootstrap_comparisons.csv` — pair-clustered book comparisons;
+- `logistic_models.csv` — convergence and stop model estimates;
+- `gap_sensitivity.csv` — Similar HALO maximum-gap sensitivity results; and
+- `run_metadata.json` — frozen configuration, source details, exclusions, and
+  reproducibility metadata.
+
+These paths describe the intended interface for the not-yet-implemented runner;
+no M3 performance result is claimed here.
