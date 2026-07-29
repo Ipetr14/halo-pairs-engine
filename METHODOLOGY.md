@@ -96,10 +96,10 @@ through a **single 2026 score snapshot**:
    The price-download pipeline reads those two columns, drops rows without
    either value, and downloads adjusted closes only for that score-bearing
    universe.  Thus even the price universe is defined by the current score file.
-2. `scripts/run_halo_books.py` passes that same CSV as
-   `BacktestConfig.halo_scores_path` for every backtest book.  The backtester
-   loads the scores once, indexes them by `yahoo_ticker`, and supplies them to
-   every monthly formation run.
+2. `notebooks/halo_pairs_strategy.ipynb` (Section 5, via the inline walk-forward
+   function built in Section 3c) passes that same CSV's scores, indexed by
+   `yahoo_ticker`, to every book/period run and every monthly formation inside
+   it.
 3. Pair formation first applies its price-only statistical tests—overlapping
    observations, return correlation, Engle–Granger cointegration, formation OLS,
    and a valid mean-reversion half-life.  It then looks up `halo_score_a` and
@@ -122,10 +122,12 @@ through a **single 2026 score snapshot**:
    explanatory field in the ledger.  The later analysis uses the field for
    gap-bucket outcomes and the convergence/stop regressions.
 
-The standalone `scripts/form_pairs.py` inspection command does **not** load the
-HALO score CSV, so it produces a price-only candidate snapshot with empty HALO
-columns.  The score annotations and HALO constraints are connected in the
-walk-forward backtest path, specifically through `scripts/run_halo_books.py`.
+The Section 3a pair-formation function only carries HALO annotations when it is
+called with the score series: called without it (as a bare formation-only
+inspection), it produces a price-only candidate snapshot with empty HALO
+columns. The score annotations and HALO constraints are connected wherever
+Section 3a is called with the scores attached, which every book/period run in
+Section 5 does.
 
 ### Timing mismatch: 2026 scores applied to earlier prices
 

@@ -6,47 +6,53 @@ Inspired by the Goldman Sachs HALO framework (see `papers & references/GS - the 
 
 ---
 
+## Entry point
+
+The notebooks that originally computed this pipeline have been consolidated into
+**Section 1 of [`notebooks/halo_pairs_strategy.ipynb`](../notebooks/halo_pairs_strategy.ipynb)**
+at the repository root. By default that section runs fully offline, reading
+`stoxx600_fundamentals_eur.csv` below, computing the six ratios and the
+composite `halo_score`, and asserting the result reproduces the committed
+`stoxx600_halo_ratios.csv` exactly. Setting `REFRESH_FUNDAMENTALS = True` at the
+top of that notebook re-pulls fundamentals from Yahoo Finance, applies the
+manual ticker overrides described below, converts to EUR, and overwrites
+`stoxx600_fundamentals_eur.csv` — the same fundamentals→EUR pipeline described
+here, now living in that one guarded, documented cell block instead of three
+separate notebooks.
+
+**Not carried into the consolidated notebook:** the STOXX-list → universe
+mapping step (RIC → Yahoo ticker resolution via exchange-suffix rules and
+`yfinance.Search`, previously `data preparation.ipynb`) and the descriptive
+coverage/visualisation notebooks (`data quality.ipynb`'s missing-value tables,
+`halo visualisation.ipynb`'s charts). `stoxx600_universe.csv` — the output of
+that mapping step — is kept as a committed input and is still what
+`REFRESH_FUNDAMENTALS` reads tickers from, but the code that produced it is no
+longer in the repository; regenerating a materially different universe would
+need that logic rewritten.
+
 ## Pipeline overview
 
-Run the notebooks **in order**. Each step reads the CSV produced by the previous one.
+Each step reads the CSV produced by the previous one; the CSVs are all still
+committed in this directory. Steps 2–4 are now the guarded `REFRESH_FUNDAMENTALS`
+block in `notebooks/halo_pairs_strategy.ipynb`; step 5 is that notebook's
+default (offline) path; step 1 and step 6 are historical only (see above).
 
 ```mermaid
 flowchart LR
-    A[slpublic_sxxp_*.csv] --> B[data preparation.ipynb]
-    B --> C[stoxx600_universe.csv]
-    C --> D[datafetching.ipynb]
-    D --> E[stoxx600_fundamentals.csv]
-    E --> F[data quality.ipynb]
-    F --> G[currency conversion.ipynb]
-    G --> H[stoxx600_fundamentals_eur.csv]
-    H --> I[halo ratios.ipynb]
-    I --> J[stoxx600_halo_ratios.csv]
-    J --> K[halo visualisation.ipynb]
+    A[slpublic_sxxp_*.csv] -.:historical only.-> C[stoxx600_universe.csv]
+    C --> E[stoxx600_fundamentals.csv]
+    E --> H[stoxx600_fundamentals_eur.csv]
+    H --> J[stoxx600_halo_ratios.csv]
 ```
 
-| Step | Notebook | Input | Output |
-|------|----------|-------|--------|
-| 1 | `data preparation.ipynb` | STOXX public selection list | `stoxx600_universe.csv` |
-| 2 | `datafetching.ipynb` | Universe CSV | `stoxx600_fundamentals.csv` |
-| 3 | `data quality.ipynb` | Fundamentals CSV | Patched `stoxx600_fundamentals.csv` |
-| 4 | `currency conversion.ipynb` | Fundamentals CSV | `stoxx600_fundamentals_eur.csv` |
-| 5 | `halo ratios.ipynb` | EUR fundamentals | `stoxx600_halo_ratios.csv` |
-| 6 | `halo visualisation.ipynb` | HALO ratios + EUR fundamentals | Charts only |
-
----
-
-## Directory contents
-
-### Notebooks
-
-| File | Purpose |
-|------|---------|
-| `data preparation.ipynb` | Parse STOXX selection list, filter to top 600 by rank, map RIC → Yahoo ticker |
-| `datafetching.ipynb` | Pull balance sheet, income statement, cash flow, and headcount via `yfinance` |
-| `data quality.ipynb` | Missing-value analysis; manual ticker overrides for 69 well-known names where auto-mapping failed or hit the wrong listing |
-| `currency conversion.ipynb` | Fetch each company's reporting currency; convert all monetary fields to EUR; sanity-check plots; export EUR dataset |
-| `halo ratios.ipynb` | Compute six ratios, percentile ranks, and composite `halo_score` |
-| `halo visualisation.ipynb` | Top/bottom HALO companies, score distribution, EBITDA vs HALO chart |
+| Step | Input | Output | Where the logic lives now |
+|------|-------|--------|---------------------------|
+| 1 | STOXX public selection list | `stoxx600_universe.csv` | Not carried forward; CSV kept as a committed input |
+| 2 | Universe CSV | `stoxx600_fundamentals.csv` | `halo_pairs_strategy.ipynb`, Section 1, `REFRESH_FUNDAMENTALS` block |
+| 3 | Fundamentals CSV | Patched `stoxx600_fundamentals.csv` | same block (69 manual ticker overrides) |
+| 4 | Fundamentals CSV | `stoxx600_fundamentals_eur.csv` | same block (EUR conversion) |
+| 5 | EUR fundamentals | `stoxx600_halo_ratios.csv` | `halo_pairs_strategy.ipynb`, Section 1 default path |
+| 6 | HALO ratios + EUR fundamentals | Charts only | Not carried forward |
 
 ### Data files
 
@@ -71,13 +77,10 @@ flowchart LR
 pip install pandas numpy yfinance matplotlib
 ```
 
-**Network access** is required for:
-- `data preparation.ipynb` (Yahoo ticker resolution)
-- `datafetching.ipynb` (fundamentals pull)
-- `data quality.ipynb` (override re-pull)
-- `currency conversion.ipynb` (per-ticker reporting currencies + live FX rates)
-
-`halo ratios.ipynb` and `halo visualisation.ipynb` run offline once the CSVs exist.
+**Network access** is required only for `notebooks/halo_pairs_strategy.ipynb`
+with `REFRESH_FUNDAMENTALS = True` (fundamentals pull, ticker-override re-pull,
+and per-ticker reporting currencies + live FX rates). With the default
+`REFRESH_FUNDAMENTALS = False`, Section 1 runs offline from the committed CSVs.
 
 ---
 
@@ -193,16 +196,13 @@ Charts:
 ## Quick start
 
 ```bash
-cd "HALO estimation"
-
-# Run notebooks in order (Jupyter / VS Code / Cursor)
-# 1. data preparation.ipynb
-# 2. datafetching.ipynb
-# 3. data quality.ipynb
-# 4. currency conversion.ipynb
-# 5. halo ratios.ipynb
-# 6. halo visualisation.ipynb
+jupyter notebook notebooks/halo_pairs_strategy.ipynb   # from the repository root
 ```
+
+Run Section 1 (offline by default) to recompute `halo_score` from the committed
+`stoxx600_fundamentals_eur.csv` and verify it against `stoxx600_halo_ratios.csv`;
+set `REFRESH_FUNDAMENTALS = True` at the top of the notebook to re-pull from
+Yahoo Finance first.
 
 Final deliverable: **`stoxx600_halo_ratios.csv`** — 600 rows, sorted by `halo_score` descending.
 
